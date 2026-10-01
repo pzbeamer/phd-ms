@@ -1,150 +1,167 @@
+"""Metrics for comparing multiscale domains to a ground-truth clustering."""
 import numpy as np
 import ot
-import matplotlib.pyplot as plt
-from scipy.special import logit
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
 from tqdm import trange
-from tqdm.contrib import itertools
+
 
 def clusters_to_distribution(clusters):
-    if isinstance(clusters,pd.Series):
-        distribution = np.zeros((len(clusters.cat.categories.tolist()),len(clusters)))
-        for i in range(len(clusters)):
-            if isinstance(clusters.iloc[i],float):
-                continue
-            index = next(j for j in range(len(clusters.cat.categories.tolist())) if clusters.cat.categories.tolist()[j] == clusters.iloc[i])
-            distribution[index,i] = 1
-        cmat = distribution.transpose().copy()
-            
-    elif isinstance(clusters,np.ndarray):
-        cmat = clusters.copy()
-        distribution = np.zeros((clusters.shape[1],clusters.shape[0]))
-        for i in range(clusters.shape[0]):  # Iterate over rows
-            for j in range(clusters.shape[1]):  # Iterate over columns
-                if clusters[i,j] < 0.01:
-                    distribution[j,i] = 0
-                else:
-                    distribution[j,i] = clusters[i,j]
-    
-    distribution /= np.sum(distribution,axis=1,keepdims=True)
-    return distribution,cmat
-def mutual_information(mat1,mat2):
+    """Convert a clustering into per-domain spatial distributions.
 
+    Parameters
+    ----------
+    clusters : pd.Series (categorical) or np.ndarray of shape (n_spots, n_domains)
+        Either hard cluster labels (NaN labels are ignored) or a matrix of
+        domain scores (e.g. coreness). Scores below 0.01 are treated as 0.
+
+    Returns
+    -------
+    distribution : np.ndarray, shape (n_domains, n_spots)
+        Each row is a probability distribution over spots.
+    cmat : np.ndarray, shape (n_spots, n_domains)
+        Domain membership/score matrix.
+    """
+    if isinstance(clusters, pd.Series):
+        codes = np.asarray(clusters.cat.codes)
+        n_domains = len(clusters.cat.categories)
+        distribution = np.zeros((n_domains, len(clusters)))
+        labelled = codes >= 0
+        distribution[codes[labelled], np.flatnonzero(labelled)] = 1
+        cmat = distribution.T.copy()
+    elif isinstance(clusters, np.ndarray):
+        cmat = clusters.copy()
+        distribution = np.where(clusters < 0.01, 0, clusters).T.astype(float)
+    else:
+        raise TypeError('clusters must be a categorical pandas Series or a numpy array')
+
+    distribution /= np.sum(distribution, axis=1, keepdims=True)
+    return distribution, cmat
+
+
+def mutual_information(mat1, mat2):
+    """Mutual information and NMI between two soft clusterings.
+
+    Rows are spots, columns are domains. Rows with nonzero total mass are
+    normalized to sum to one.
+    """
     d1 = mat1.copy()
     d2 = mat2.copy()
+    for d in (d1, d2):
+        nonzero = np.sum(d, axis=1) != 0
+        d[nonzero, :] /= np.sum(d[nonzero, :], axis=1, keepdims=True)
 
-    mask1 = np.sum(d1,axis=1,keepdims=True)
-    mask2 = np.sum(d2,axis=1,keepdims=True)
-    
-    d1[np.all(mask1, axis=1),:] /= np.sum(d1[np.all(mask1, axis=1),:],axis=1,keepdims=True)
-    d2[np.all(mask2, axis=1),:] /= np.sum(d2[np.all(mask2, axis=1),:],axis=1,keepdims=True)
-
-    n1 = d1.shape[1]
-    n2 = d2.shape[1]
     m = d1.shape[0]
     if m != d2.shape[0]:
-        print(f'{m},{d2.shape[0]}')
-        raise ValueError("Distributions must have the same number of rows")
+        raise ValueError(f'Distributions must have the same number of rows ({m} vs {d2.shape[0]})')
 
-    mutual_info = 0
-    for i in range(n1):
-        d11 = d1[:,i]
-        for j in range(n2):
-            d22 = d2[:,j]
-            mi = 1/m*np.inner(d11,d22)*np.log(m*np.inner(d11,d22)/(np.sum(d11)*np.sum(d22))+1e-16)
-            mutual_info += mi
-    nmi = mutual_info/(0.5*(entropy(d1)+entropy(d2)))
-    return mutual_info,nmi
+    joint = d1.T @ d2                       # inner products, shape (n1, n2)
+    marg = np.outer(np.sum(d1, axis=0), np.sum(d2, axis=0))
+    mutual_info = np.sum(1 / m * joint * np.log(m * joint / marg + 1e-16))
+    nmi = mutual_info / (0.5 * (entropy(d1) + entropy(d2)))
+    return mutual_info, nmi
+
 
 def entropy(d):
-    m = d.shape[0]
-    n = d.shape[1]
-    ent = 0
-    for j in range(n):            
-        ent -= 1/m*np.sum(d[:,j])*np.log(1/m*np.sum(d[:,j])+1e-16)
-    return ent
-def wasserstein_metric(ground_truth_distributions,multiscale_distributions,dmat):
-    ma = np.max(dmat)
-    M = dmat/ma
-    g_cost = np.zeros(shape=(ground_truth_distributions.shape[0],multiscale_distributions.shape[0]))
-    print('computing wasserstein distances...')
-    for i1, i2 in itertools.product(range(ground_truth_distributions.shape[0]), range(multiscale_distributions.shape[0])):
-        g = ground_truth_distributions[i1,:]
-        m = multiscale_distributions[i2,:]
-        d = ot.emd2(g,m,M)
-        g_cost[i1,i2] = d
-    
-    costs = list(np.min(g_cost[i1,:])*ma for i1 in range(g_cost.shape[0]))
-    matches = list(np.argmin(g_cost[i1,:]) for i1 in range(g_cost.shape[0]))
-    return costs,matches
-
-def nmi_metric(gmat,mmat,its):
-    mask1 = np.sum(gmat,axis=1,keepdims=True)
-    mask2 = np.sum(mmat,axis=1,keepdims=True)
-    
-    d1 = gmat[np.all(mask1, axis=1) & np.all(mask2, axis=1),:]
-    d2 = mmat[np.all(mask1, axis=1) & np.all(mask2, axis=1),:]
-    
-    mask3 = np.sum(d1,axis=0,keepdims=True)
-    mask4 = np.sum(d2,axis=0,keepdims=True)
-    d1 = d1[:,np.all(mask3, axis=0)]
-    d2 = d2[:,np.all(mask4, axis=0)]
+    """Entropy of the column masses of a (spots x domains) soft clustering."""
+    p = np.sum(d, axis=0) / d.shape[0]
+    return -np.sum(p * np.log(p + 1e-16))
 
 
-        
-    overlap = d1.T @ d2
-    for i in range(d1.shape[1]):
-        for j in range(d2.shape[1]):
-            overlap[i,j] /= (np.linalg.norm(d1[:,i])**2 + np.linalg.norm(d2[:,j])**2 - np.inner(d1[:,i],d2[:,j])+1e-16)
-            #overlap[i,j] = 1/d1.shape[0]*np.inner(d1[:,i],d2[:,j])*np.log(d1.shape[0]*np.inner(d1[:,i],d2[:,j])/(np.sum(d1[:,i])*np.sum(d2[:,j]))+1e-16)
+def wasserstein_metric(ground_truth_distributions, multiscale_distributions, dmat):
+    """For each ground-truth domain, find the closest multiscale domain in W1.
 
-    a,b = linear_sum_assignment(overlap,maximize=True)
-    nmi_feats = list(zip(a,b))
-    nmi_feats = sorted(nmi_feats,key=lambda x: x[0])
-    nmi_feats = list(n[1] for n in nmi_feats)
-    coverage0 = (1-np.sum(np.all(d2[:,nmi_feats]==0,axis=1))/d2.shape[0])
-    _,nmi = mutual_information(d1,d2[:,nmi_feats])
-    best = [(nmi,nmi_feats,coverage0)]
+    Returns
+    -------
+    costs : list of float
+        Wasserstein distance (in the units of ``dmat``) to the best match.
+    matches : list of int
+        Index of the best-matching multiscale domain.
+    """
+    scale = np.max(dmat)
+    M = dmat / scale
+    n_g = ground_truth_distributions.shape[0]
+    n_m = multiscale_distributions.shape[0]
+    g_cost = np.zeros((n_g, n_m))
+    for k in trange(n_g * n_m, desc='Wasserstein distances'):
+        i1, i2 = divmod(k, n_m)
+        g_cost[i1, i2] = ot.emd2(ground_truth_distributions[i1, :], multiscale_distributions[i2, :], M)
+
+    costs = list(np.min(g_cost, axis=1) * scale)
+    matches = list(np.argmin(g_cost, axis=1))
+    return costs, matches
+
+
+def nmi_metric(gmat, mmat, its):
+    """Choose a subset of multiscale domains maximizing NMI with the ground truth.
+
+    Starts from the Hungarian matching on a Jaccard-like overlap, then runs a
+    randomized search for ``its`` iterations (uses ``np.random``; seed it for
+    reproducibility).
+
+    Returns
+    -------
+    mi, nmi : float
+    nmi_feats : list of int
+        Selected column indices into the reduced multiscale matrix.
+    """
+    # Keep spots covered by both clusterings, and domains with nonzero mass.
+    rows = (np.sum(gmat, axis=1) != 0) & (np.sum(mmat, axis=1) != 0)
+    d1 = gmat[rows, :]
+    d2 = mmat[rows, :]
+    d1 = d1[:, np.sum(d1, axis=0) != 0]
+    d2 = d2[:, np.sum(d2, axis=0) != 0]
+
+    inner = d1.T @ d2
+    sq1 = np.linalg.norm(d1, axis=0)[:, None] ** 2
+    sq2 = np.linalg.norm(d2, axis=0)[None, :] ** 2
+    overlap = inner / (sq1 + sq2 - inner + 1e-16)
+
+    def hungarian_order(feats):
+        a, b = linear_sum_assignment(overlap[:, feats], maximize=True)
+        return [feats[j] for _, j in sorted(zip(a, b))]
+
+    def coverage(feats):
+        return 1 - np.sum(np.all(d2[:, feats] == 0, axis=1)) / d2.shape[0]
+
+    nmi_feats = [int(j) for _, j in sorted(zip(*linear_sum_assignment(overlap, maximize=True)))]
+    _, nmi = mutual_information(d1, d2[:, nmi_feats])
+    best = [(nmi, nmi_feats, coverage(nmi_feats))]
     min_norm = np.min(np.linalg.norm(d2, axis=0))
     ms_domains = set(range(d2.shape[1]))
-    print('optimizing normalized mutual information...')
-    for i in trange(its):
 
-        n = np.random.choice([0,1,2,3])
-        if i%1000 < 500:
-            if i%1000 == 0:
+    for i in trange(its, desc='Optimizing NMI'):
+        n = np.random.choice([0, 1, 2, 3])
+        if i % 1000 < 500:
+            # Exploration: restart from a random subset.
+            if i % 1000 == 0:
                 best.append(best[np.random.choice(list(range(len(best))))])
-            nmi_feats= list(np.random.choice(list(ms_domains),size=min([len(ms_domains),d1.shape[1]+n]),replace=False))        
+            nmi_feats = list(np.random.choice(list(ms_domains),
+                                              size=min([len(ms_domains), d1.shape[1] + n]),
+                                              replace=False))
         else:
-            m = np.random.choice([0,1,2,3])
+            # Exploitation: swap a few domains of the current best.
+            m = np.random.choice([0, 1, 2, 3])
             if 3 >= len(best[-1][1]):
                 m = np.random.choice(list(range(len(best[-1][1]))))
-            nmi_feats = list(np.random.choice(best[-1][1],size=len(best[-1][1])-m,replace=False))    
-            nmi_feats.extend(np.random.choice(list(ms_domains-set(nmi_feats)),size=min([len(ms_domains-set(nmi_feats)),m+n]),replace=False))
+            nmi_feats = list(np.random.choice(best[-1][1], size=len(best[-1][1]) - m, replace=False))
+            pool = list(ms_domains - set(nmi_feats))
+            nmi_feats.extend(np.random.choice(pool, size=min([len(pool), m + n]), replace=False))
 
-        a,b = linear_sum_assignment(overlap[:,nmi_feats],maximize=True)
-        dummy = list(n[1] for n in sorted(list(zip(a,b)),key=lambda x: x[0]))
-        nmi_feats = dummy + list(set(nmi_feats)-set(dummy))
+        matched = hungarian_order(nmi_feats)
+        nmi_feats = matched + list(set(nmi_feats) - set(matched))
 
-        matches = d2[:,nmi_feats]
-        for j in range(1,matches.shape[1]):
-            matches[:,j] = matches[:,j] - np.sum(d2[:,nmi_feats[:j]],axis=1,keepdims=True).transpose()
-        matches[matches<0] = 0
-        remove_duds = np.linalg.norm(matches,axis=0) >= min_norm
-        nmi_feats = list(nmi_feats[j] for j in range(len(nmi_feats)) if remove_duds[j]==True)
-        matches = matches[:,remove_duds]
-        
-        coverage = (1-np.sum(np.all(d2[:,nmi_feats]==0,axis=1))/d2.shape[0])
-        _,nmi = mutual_information(d1,d2[:,nmi_feats])
-        
+        # Drop domains that add little beyond those ahead of them.
+        matches = d2[:, nmi_feats].copy()
+        matches[:, 1:] -= np.cumsum(matches, axis=1)[:, :-1]
+        matches[matches < 0] = 0
+        keep = np.linalg.norm(matches, axis=0) >= min_norm
+        nmi_feats = [f for f, k in zip(nmi_feats, keep) if k]
+
+        _, nmi = mutual_information(d1, d2[:, nmi_feats])
         if nmi > best[-1][0]:
-            best[-1] = (nmi,nmi_feats,coverage)
-    b = max(best,key=lambda x: x[0])
-    nmi_feats = b[1]
+            best[-1] = (nmi, nmi_feats, coverage(nmi_feats))
 
-    mi,nmi = mutual_information(d1,d2[:,nmi_feats])
-    return mi,nmi,nmi_feats
-
-
-
+    nmi_feats = max(best, key=lambda x: x[0])[1]
+    mi, nmi = mutual_information(d1, d2[:, nmi_feats])
+    return mi, nmi, nmi_feats

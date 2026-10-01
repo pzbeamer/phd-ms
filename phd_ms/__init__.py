@@ -1,8 +1,7 @@
-# __init__ file
-import warnings
-warnings.filterwarnings('ignore')
+"""PHD-MS: Persistent Homology for Domains at Multiple Scales."""
+import sys
 
 from . import tools as tl
 
-import sys
-sys.modules.update({f'{__name__}.{m}': globals()[m] for m in ['tl']})
+# Allow ``import phd_ms.tl`` as well as ``phd_ms.tl``.
+sys.modules[f'{__name__}.tl'] = tl
