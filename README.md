@@ -51,7 +51,9 @@ Other useful entry points:
 
 Or run `point_and_click.py` (set `DATA` to your file first) for the clickable interface.
 
-Notebook tutorials are in the `examples` folder.
+Notebook tutorials are in the `examples` folder: `mouse_brain_v2.ipynb` (finding multiscale
+domains) and `visium_benchmark_v2.ipynb` (benchmarking against annotated DLPFC layers).
+The 1.x notebooks, with their original outputs, are in `examples/v1`.
 
 ## How coreness is defined
 
