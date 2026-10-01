@@ -1,7 +1,22 @@
-"""PHD-MS: Persistent Homology for Domains at Multiple Scales."""
-import sys
+"""PHD-MS: Persistent Homology for Domains at Multiple Scales.
 
-from . import tools as tl
+Submodules
+----------
+pp           preprocessing (multi-resolution Leiden clustering)
+tl           cluster graph and multiscale domains on AnnData
+pl           plotting
+bm           benchmarks against a ground truth
+core         the underlying algorithms (NumPy only)
+interactive  point-and-click exploration
+"""
+from importlib.metadata import PackageNotFoundError, version as _version
 
-# Allow ``import phd_ms.tl`` as well as ``phd_ms.tl``.
-sys.modules[f'{__name__}.tl'] = tl
+from . import core, pp, tl, pl, bm, interactive
+from .core import ClusterGraph, MergeTree, MultiscaleDomains
+
+try:
+    __version__ = _version('phd_ms')
+except PackageNotFoundError:  # running from a source checkout
+    __version__ = 'unknown'
+
+__all__ = ['core', 'pp', 'tl', 'pl', 'bm', 'interactive', 'ClusterGraph', 'MergeTree', 'MultiscaleDomains']

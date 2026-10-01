@@ -1,6 +1,5 @@
-"""Metrics for comparing multiscale domains to a ground-truth clustering."""
+"""Benchmarks: compare multiscale (or single-scale) domains with a ground truth."""
 import numpy as np
-import ot
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
 from tqdm import trange
@@ -78,6 +77,8 @@ def wasserstein_metric(ground_truth_distributions, multiscale_distributions, dma
     matches : list of int
         Index of the best-matching multiscale domain.
     """
+    import ot
+
     scale = np.max(dmat)
     M = dmat / scale
     n_g = ground_truth_distributions.shape[0]
@@ -103,14 +104,15 @@ def nmi_metric(gmat, mmat, its):
     -------
     mi, nmi : float
     nmi_feats : list of int
-        Selected column indices into the reduced multiscale matrix.
+        Selected columns of ``mmat``.
     """
     # Keep spots covered by both clusterings, and domains with nonzero mass.
     rows = (np.sum(gmat, axis=1) != 0) & (np.sum(mmat, axis=1) != 0)
     d1 = gmat[rows, :]
     d2 = mmat[rows, :]
     d1 = d1[:, np.sum(d1, axis=0) != 0]
-    d2 = d2[:, np.sum(d2, axis=0) != 0]
+    d2_cols = np.flatnonzero(np.sum(d2, axis=0) != 0)  # map back to mmat columns at the end
+    d2 = d2[:, d2_cols]
 
     inner = d1.T @ d2
     sq1 = np.linalg.norm(d1, axis=0)[:, None] ** 2
@@ -164,4 +166,61 @@ def nmi_metric(gmat, mmat, its):
 
     nmi_feats = max(best, key=lambda x: x[0])[1]
     mi, nmi = mutual_information(d1, d2[:, nmi_feats])
-    return mi, nmi, nmi_feats
+    return mi, nmi, [int(d2_cols[f]) for f in nmi_feats]
+
+
+def benchmark(ground_truth, domains, spatial, metrics=('wasserstein', 'nmi'), conversion_factor=1,
+              nmi_iterations=50000, plots=False):
+    """Compare domains with a ground-truth clustering.
+
+    Parameters
+    ----------
+    ground_truth : pd.Series (categorical)
+    domains : np.ndarray (n_spots, n_domains) of coreness scores, MultiscaleDomains,
+        or pd.Series of hard labels
+    spatial : np.ndarray, shape (n_spots, 2)
+    metrics : iterable of {'wasserstein', 'nmi'}
+    conversion_factor : float
+        Scale applied to spatial coordinates, to report distances in physical units.
+    nmi_iterations : int
+        Iterations of the randomized NMI search (uses ``np.random``; seed it for
+        reproducibility).
+    plots : bool
+        Plot matched ground-truth and multiscale domains.
+
+    Returns
+    -------
+    dict with keys 'wasserstein costs', 'wasserstein matches', 'nmi', 'nmi matches', 'mi'
+    (for the metrics requested).
+    """
+    from .core import MultiscaleDomains
+    if isinstance(domains, MultiscaleDomains):
+        domains = domains.coreness
+    for metric in metrics:
+        if metric not in ('wasserstein', 'nmi'):
+            raise ValueError(f'Unknown metric {metric!r}')
+
+    gt_dist, gmat = clusters_to_distribution(ground_truth)
+    ms_dist, mmat = clusters_to_distribution(domains)
+    spatial = np.asarray(spatial)
+    output = {}
+    for metric in metrics:
+        if metric == 'wasserstein':
+            import ot
+            dmat = ot.dist(spatial * conversion_factor, spatial * conversion_factor, metric='euclidean')
+            costs, matches = wasserstein_metric(gt_dist, ms_dist, dmat)
+            output['wasserstein costs'] = costs
+            output['wasserstein matches'] = matches
+            if plots:
+                from . import pl
+                for j, m in enumerate(matches):
+                    pl.domain(gmat[:, j], spatial, title=f'Ground truth domain {j}')
+                    pl.domain(mmat[:, m], spatial, title=f'Best Wasserstein match {j}')
+        else:
+            mi, nmi, feats = nmi_metric(gmat, mmat, nmi_iterations)
+            output['nmi'], output['nmi matches'], output['mi'] = nmi, feats, mi
+            if plots:
+                from . import pl
+                for j, f in enumerate(feats):
+                    pl.domain(mmat[:, f], spatial, title=f'NMI domain {j}')
+    return output

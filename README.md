@@ -3,41 +3,68 @@
 
 Multiscale domain identification for spatial transcriptomic data.
 
+PHD-MS clusters a tissue at several resolutions, links overlapping clusters
+across resolutions into a *cluster graph*, and uses 0-dimensional persistent
+homology on that graph to find multiscale domains: groups of clusters that stay
+together over a wide range of overlap thresholds. Each domain comes with a
+persistence (how robust it is) and a per-spot *coreness* score.
 
 ## Installation
 
-Simply install with pip:
-
     pip install phd_ms
 
-Or install from source by downloading, cd to this directory, using:
+Or from source, in this directory:
 
     pip install .
 
-## Usage/Examples
+## Quick start
 
-Detailed jupyter notebook tutorials are available in the examples folder.
-Or simply download the file titled `point_and_click.py` and run it to use our clickable graphical interface. When using `point_and_click.py`, set the path to your data by changing this line:
-```python
-DATA = '/path/to/your_data.h5ad'
-```
+We assume a spatially aware embedding (e.g. from GraphST) is stored in `adata.obsm`.
 
-Here we'll show a simple example with Visium DLPFC data, using default parameters.
-First, import necessary components.
 ```python
 import numpy as np
+import scanpy as sc
 import phd_ms
+
+adata = sc.read_h5ad('adata_151673.h5ad')
+
+# 1. Leiden clusterings at several resolutions (returns keys, coarse to fine)
+keys = phd_ms.pp.leiden(adata, resolutions=np.linspace(0.15, 0.95, 8), use_rep='X_gst')
+
+# 2. Multiscale domains -> adata.obsm['multiscale'], adata.uns['multiscale']
+domains = phd_ms.tl.multiscale(adata, keys, index='containment')
+
+# 3. Plots
+phd_ms.pl.persistence_diagram(domains)
+phd_ms.pl.domains(adata, indices=range(10))   # the 10 most persistent domains
+phd_ms.pl.heterogeneity(adata)
 ```
-Preprocessing steps here (note that we assume a spatially-aware embedding has already been computed for your data and stored in `adata.obsm`):
-```python
-INPUT_FILE = '/path/to/adata_151673.h5ad'
-RESOLUTIONS = np.linspace(start=0.15, stop=.95, num=8)
-RES_KEYS = [f'leiden_{r:.3f}' for r in RESOLUTIONS]
-adata = phd_ms.tl.preprocess_leiden(INPUT_FILE, output_file=INPUT_FILE, emb='X_gst',
-                                    resolution=RESOLUTIONS, res_keys=RES_KEYS)
-```
-Compute persistent homology and plot the 10 most prominent multiscale domains:
-```python
-cluster_complex, clusterings = phd_ms.tl.cluster_filtration(adata, res_keys=RES_KEYS)
-domains = phd_ms.tl.map_multiscale(adata.obsm['spatial'], cluster_complex, clusterings, num_domains=10)
-```
+
+Other useful entry points:
+
+| | |
+|---|---|
+| `phd_ms.tl.assign_domains(adata, [0, 2, 5])` | hard clustering from selected domains |
+| `phd_ms.bm.benchmark(adata.obs['cluster'], domains, adata.obsm['spatial'])` | Wasserstein / NMI against a ground truth |
+| `phd_ms.interactive.point_click(adata)` | click a spot to see the domains containing it |
+| `phd_ms.core.ClusterGraph.from_labelings([...])` | build the cluster graph from any clusterings (NumPy only) |
+
+Or run `point_and_click.py` (set `DATA` to your file first) for the clickable interface.
+
+Notebook tutorials are in the `examples` folder.
+
+## How coreness is defined
+
+Every cluster *r* founds a domain that lives from its birth until it merges
+into an older domain (its death). A spot *enters* the domain at the first
+overlap threshold at which one of its clusters has joined *r*'s component. Its
+coreness is the fraction of the domain's lifetime during which it belongs:
+
+    coreness = (death - entry) / (death - birth),   and 0 if the spot never enters.
+
+## Upgrading from 1.x
+
+The 1.x functions (`phd_ms.tl.preprocess_leiden`, `cluster_filtration`,
+`map_multiscale`, ...) still work but emit a `DeprecationWarning`; see
+[CHANGELOG.md](CHANGELOG.md) for the new equivalents. Coreness values differ
+from 1.x (see the changelog).

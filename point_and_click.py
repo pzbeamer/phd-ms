@@ -5,6 +5,7 @@ see every multiscale domain containing that spot. Enter 'E' in the terminal to
 exit.
 """
 import numpy as np
+import scanpy as sc
 import phd_ms
 
 ## Necessary parameters
@@ -14,22 +15,21 @@ DATA = '/home/pbeamer/Documents/h5ad/graphst/visium_hne_graphst.h5ad'
 ## Optional parameters (don't change these unless you know what you're doing.)
 # Key in adata.obsm of the embedding to cluster
 EMBEDDING = 'X_gst'
-# Leiden resolutions, and the adata.obs keys to save them under
+# Leiden resolutions
 RESOLUTIONS = np.linspace(start=0.15, stop=.95, num=8)
-RES_KEYS = [f'leiden_{r:.3f}' for r in RESOLUTIONS]
 # Filtration index ('jaccard' or 'containment')
 INDEX = 'containment'
 
 
-def main(data, embedding, resolutions, res_keys, index):
-    adata = phd_ms.tl.preprocess_leiden(data, output_file=data, emb=embedding, resolution=resolutions,
-                                        res_keys=res_keys, ground_truth=None)
-    print('Preprocessing complete. (1/3)')
-    cluster_complex, clusterings = phd_ms.tl.cluster_filtration(adata, res_keys=res_keys, index=index)
-    print('Preparing to plot. (2/3)')
-    phd_ms.tl.point_click_multiscale(adata.obsm['spatial'], cluster_complex, clusterings)
+def main(data, embedding, resolutions, index):
+    adata = sc.read_h5ad(data)
+    keys = phd_ms.pp.leiden(adata, resolutions=resolutions, use_rep=embedding)
+    print('Clustering complete. (1/3)')
+    phd_ms.tl.multiscale(adata, keys, index=index)
+    print('Multiscale domains computed. (2/3)')
+    phd_ms.interactive.point_click(adata)
     print('Done. (3/3)')
 
 
 if __name__ == '__main__':
-    main(DATA, EMBEDDING, RESOLUTIONS, RES_KEYS, INDEX)
+    main(DATA, EMBEDDING, RESOLUTIONS, INDEX)

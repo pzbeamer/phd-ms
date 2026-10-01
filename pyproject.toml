@@ -1,4 +1,52 @@
-
 [build-system]
-requires = ["setuptools >= 77.0.3"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "phd_ms"
+version = "2.0.0"
+description = "Identifying multiscale tissue domains for spatial transcriptomic data using persistent homology."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE.md"]
+authors = [{ name = "Perry Beamer" }]
+keywords = ["multiscale domains", "spatial transcriptomics", "topological data analysis"]
+requires-python = ">=3.9"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+    "numpy>=1.23.4",
+    "scipy>=1.9.1",
+    "pandas>=1.5",
+    "matplotlib>=3.5",
+    "scanpy>=1.9",
+    "leidenalg>=0.9.0",
+    "pot>=0.8.0",
+    "tqdm>=4.60",
+    # Only needed by the deprecated v1 API and the point-and-click interface;
+    # candidates to become optional once the v1 API is removed.
+    "gudhi>=3.8.0",
+    "mpl_point_clicker",
+]
+
+[project.optional-dependencies]
+igraph = ["igraph"]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/pzbeamer/phd-ms"
+
+[tool.setuptools.packages.find]
+include = ["phd_ms*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    "ignore:The `igraph` implementation of leiden:UserWarning",
+    "ignore:More than 20 figures have been opened:RuntimeWarning",
+]
